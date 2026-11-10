@@ -36,6 +36,7 @@ type ClientGenConfig struct {
 	Expand                    bool     `marker:"expand,optional"`
 	RateLimitKey              string   `marker:"rateLimitKey,optional"`
 	CrossSubFactory           bool     `marker:"crossSubFactory,optional"`
+	DisableRPRegistration     bool     `marker:"disableRPRegistration,optional"`
 	Etag                      bool     `marker:"etag,optional"`
 	AzureStackCloudAPIVersion string   `marker:"azureStackCloudAPIVersion,optional"`
 	MooncakeApiVersion        string   `marker:"mooncakeApiVersion,optional"`
