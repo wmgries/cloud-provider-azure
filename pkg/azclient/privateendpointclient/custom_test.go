@@ -34,7 +34,6 @@ var (
 	pipClient                *armnetwork.PublicIPAddressesClient
 	vnetClient               *armnetwork.VirtualNetworksClient
 	privatelinkserviceClient *armnetwork.PrivateLinkServicesClient
-	privateendpointclient    *armnetwork.PrivateEndpointsClient
 )
 var (
 	pipName      string = "pip1"
@@ -162,12 +161,6 @@ func init() {
 
 	}
 	afterAllFunc = func(ctx context.Context) {
-		privateendpointclient := networkClientFactory.NewPrivateEndpointsClient()
-		pepoller, err := privateendpointclient.BeginDelete(ctx, resourceGroupName, resourceName, nil)
-		Expect(err).NotTo(HaveOccurred())
-		_, err = pepoller.PollUntilDone(ctx, &runtime.PollUntilDoneOptions{Frequency: 1 * time.Second})
-		Expect(err).NotTo(HaveOccurred())
-
 		plsPoller, err := privatelinkserviceClient.BeginDelete(ctx, resourceGroupName, plsName, nil)
 		Expect(err).NotTo(HaveOccurred())
 		_, err = plsPoller.PollUntilDone(ctx, &runtime.PollUntilDoneOptions{Frequency: 1 * time.Second})

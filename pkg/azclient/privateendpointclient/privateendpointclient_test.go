@@ -73,6 +73,13 @@ var _ = ginkgo.Describe("PrivateEndpointsClient", ginkgo.Ordered, func() {
 		})
 	})
 
+	ginkgo.When("deletion requests are raised", func() {
+		ginkgo.It("should not return error", func(ctx context.Context) {
+			err = realClient.Delete(ctx, resourceGroupName, resourceName)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		})
+	})
+
 	if afterAllFunc != nil {
 		ginkgo.AfterAll(afterAllFunc)
 	}
