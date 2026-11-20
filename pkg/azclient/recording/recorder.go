@@ -18,6 +18,7 @@ package recording
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/url"
@@ -25,6 +26,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/cloud"
@@ -138,6 +140,35 @@ func hideEmails(s string) string {
 	return emailMatcher.ReplaceAllLiteralString(s, "{EMAIL}")
 }
 
+// base64TokenMatcher matches a run of characters of the URL-safe base64 alphabet that is long enough to be the handle of
+// an operation.
+var base64TokenMatcher = regexp.MustCompile(`[A-Za-z0-9_-]{40,}`)
+
+// newSubscriptionHider returns a function that replaces the subscription ID with the zero UUID inside the base64 values
+// of a string. The handle of an operation of the private DNS service is the URL-safe base64 of a text that ends with the
+// ID of the subscription, and hideuuID cannot see an ID inside it. The zero UUID has the length of an ID, so the value
+// keeps its length and its padding. A value that is not canonical base64 of text, or that does not have the ID, stays
+// as it is. The standard alphabet, which has + and /, is not covered.
+func newSubscriptionHider(subscriptionID string) func(string) string {
+	if subscriptionID == "" || subscriptionID == uuid.Nil.String() {
+		return func(s string) string { return s }
+	}
+	idMatcher := regexp.MustCompile("(?i)" + regexp.QuoteMeta(subscriptionID))
+	return func(s string) string {
+		return base64TokenMatcher.ReplaceAllStringFunc(s, func(token string) string {
+			decoded, err := base64.RawURLEncoding.DecodeString(token)
+			if err != nil || !utf8.Valid(decoded) || base64.RawURLEncoding.EncodeToString(decoded) != token {
+				return token
+			}
+			hidden := idMatcher.ReplaceAllLiteralString(string(decoded), uuid.Nil.String())
+			if hidden == string(decoded) {
+				return token
+			}
+			return base64.RawURLEncoding.EncodeToString([]byte(hidden))
+		})
+	}
+}
+
 func hideRecordingData(s string) string {
 	result := hideDates(s)
 	result = hideSSHKeys(result)
@@ -211,6 +242,7 @@ func NewRecorder() (*Recorder, *cloud.Configuration, string, error) {
 	}
 
 	rec.SetReplayableInteractions(false)
+	hideSubscription := newSubscriptionHider(subscriptionID)
 	rec.AddHook(func(i *cassette.Interaction) error {
 		//ignore inprogress requests
 		if statusMatcher.MatchString(i.Response.Body) {
@@ -309,18 +341,18 @@ func NewRecorder() (*Recorder, *cloud.Configuration, string, error) {
 			i.Response.Headers.Del(header)
 		}
 
-		i.Request.Body = hideRecordingData(i.Request.Body)
-		i.Response.Body = hideRecordingData(i.Response.Body)
-		i.Request.URL = hideuuID(i.Request.URL)
+		i.Request.Body = hideSubscription(hideRecordingData(i.Request.Body))
+		i.Response.Body = hideSubscription(hideRecordingData(i.Response.Body))
+		i.Request.URL = hideSubscription(hideuuID(i.Request.URL))
 		for _, values := range i.Request.Headers {
 			for i := range values {
-				values[i] = hideuuID(values[i])
+				values[i] = hideSubscription(hideuuID(values[i]))
 			}
 		}
 
 		for _, values := range i.Response.Headers {
 			for i := range values {
-				values[i] = hideuuID(values[i])
+				values[i] = hideSubscription(hideuuID(values[i]))
 			}
 		}
 		i.Response.Duration = 200 * time.Millisecond
