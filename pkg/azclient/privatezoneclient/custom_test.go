@@ -19,12 +19,16 @@ package privatezoneclient
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"time"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/privatedns/armprivatedns"
+	"github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
@@ -35,6 +39,23 @@ var (
 
 func init() {
 	additionalTestCases = func() {
+		// The spec uses a zone of its own, so that the generated specs still create resourceName. The deletion of the
+		// resource group at the end of the suite deletes it.
+		createOnlyName := "aks-cit-privatednszone-createonly.privatelink.global.azmk8s.io"
+		ginkgo.When("create-only requests are raised", func() {
+			ginkgo.It("should create a zone that does not exist, and fail with PreconditionFailed for a zone that exists", func(ctx context.Context) {
+				zone, err := realClient.Create(ctx, resourceGroupName, createOnlyName, armprivatedns.PrivateZone{Location: to.Ptr("global")})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(zone).NotTo(BeNil())
+				Expect(strings.EqualFold(*zone.Name, createOnlyName)).To(BeTrue())
+
+				zone, err = realClient.Create(ctx, resourceGroupName, createOnlyName, armprivatedns.PrivateZone{Location: to.Ptr("global")})
+				var respErr *azcore.ResponseError
+				Expect(errors.As(err, &respErr)).To(BeTrue(), "the error is not an azcore.ResponseError: %v", err)
+				Expect(respErr.ErrorCode).To(Equal("PreconditionFailed"))
+				Expect(zone).To(BeNil())
+			})
+		})
 	}
 
 	beforeAllFunc = func(ctx context.Context) {

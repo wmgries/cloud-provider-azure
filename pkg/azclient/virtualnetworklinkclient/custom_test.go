@@ -19,13 +19,18 @@ package virtualnetworklinkclient
 
 import (
 	"context"
+	"errors"
+	"net/http"
+	"strings"
 	"time"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	armnetwork "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/network/armnetwork/v9"
 	armprivatedns "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/privatedns/armprivatedns"
+	"github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
@@ -39,6 +44,51 @@ var (
 
 func init() {
 	additionalTestCases = func() {
+		// A virtual network can have one link to a zone, and the generated specs link vnet1, so the spec uses vnet2. The
+		// suite deletes the zone, and a zone with a link cannot be deleted, so the cleanup deletes the link if it exists
+		// after the spec, whatever the result of the spec was. The deletion of the resource group at the end of the suite
+		// deletes vnet2.
+		createOnlyLink := "createonly-link"
+		ginkgo.When("create-only requests are raised", func() {
+			ginkgo.AfterEach(func(ctx context.Context) {
+				_, err := realClient.Get(ctx, resourceGroupName, privatezoneName, createOnlyLink)
+				if err == nil {
+					Expect(realClient.Delete(ctx, resourceGroupName, privatezoneName, createOnlyLink)).To(Succeed())
+					return
+				}
+				var respErr *azcore.ResponseError
+				Expect(errors.As(err, &respErr) && respErr.StatusCode == http.StatusNotFound).To(BeTrue(), "expected a 404 for a link that is not there, got: %v", err)
+			})
+			ginkgo.It("should create a link that does not exist, and fail with PreconditionFailed for a link that exists", func(ctx context.Context) {
+				vnetPoller, err := virtualNetworksClient.BeginCreateOrUpdate(ctx, resourceGroupName, "vnet2", armnetwork.VirtualNetwork{
+					Location: to.Ptr(location),
+					Properties: &armnetwork.VirtualNetworkPropertiesFormat{
+						AddressSpace: &armnetwork.AddressSpace{AddressPrefixes: []*string{to.Ptr("10.2.0.0/16")}},
+					},
+				}, nil)
+				Expect(err).NotTo(HaveOccurred())
+				vnetResp, err := vnetPoller.PollUntilDone(ctx, &runtime.PollUntilDoneOptions{Frequency: 1 * time.Second})
+				Expect(err).NotTo(HaveOccurred())
+				body := armprivatedns.VirtualNetworkLink{
+					Location: to.Ptr("global"),
+					Properties: &armprivatedns.VirtualNetworkLinkProperties{
+						RegistrationEnabled: to.Ptr(false),
+						VirtualNetwork:      &armprivatedns.SubResource{ID: vnetResp.ID},
+					},
+				}
+
+				link, err := realClient.Create(ctx, resourceGroupName, privatezoneName, createOnlyLink, body)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(link).NotTo(BeNil())
+				Expect(strings.EqualFold(*link.Name, createOnlyLink)).To(BeTrue())
+
+				link, err = realClient.Create(ctx, resourceGroupName, privatezoneName, createOnlyLink, body)
+				var respErr *azcore.ResponseError
+				Expect(errors.As(err, &respErr)).To(BeTrue(), "the error is not an azcore.ResponseError: %v", err)
+				Expect(respErr.ErrorCode).To(Equal("PreconditionFailed"))
+				Expect(link).To(BeNil())
+			})
+		})
 	}
 
 	beforeAllFunc = func(ctx context.Context) {
